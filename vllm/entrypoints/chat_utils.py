@@ -1068,7 +1068,7 @@ class MultiModalContentParser(BaseMultiModalContentParser):
     def parse_audio(self, audio_url: str | None, uuid: str | None = None) -> None:
         audio = self._connector.fetch_audio(audio_url) if audio_url else None
 
-        placeholder = self._tracker.add("audio", (audio, uuid))
+        placeholder = self._tracker.add("audio", (audio, uuid), source=audio_url)
         self._add_placeholder("audio", placeholder)
 
     def parse_input_audio(
@@ -1097,7 +1097,7 @@ class MultiModalContentParser(BaseMultiModalContentParser):
             else None
         )
 
-        placeholder = self._tracker.add("video", (video, uuid))
+        placeholder = self._tracker.add("video", (video, uuid), source=video_url)
         self._add_placeholder("video", placeholder)
 
         # Extract audio from video if use_audio_in_video is True
@@ -1107,7 +1107,7 @@ class MultiModalContentParser(BaseMultiModalContentParser):
             and self._mm_processor_kwargs.get("use_audio_in_video", False)
         ):
             audio = self._connector.fetch_audio(video_url) if video_url else None
-            audio_placeholder = self._tracker.add("audio", (audio, uuid))
+            audio_placeholder = self._tracker.add("audio", (audio, uuid), source=video_url)
             self._add_placeholder("audio", audio_placeholder)
 
 
@@ -1174,7 +1174,8 @@ class AsyncMultiModalContentParser(BaseMultiModalContentParser):
 
     def parse_image(self, image_url: str | None, uuid: str | None = None) -> None:
         placeholder = self._tracker.add(
-            "image", partial(self._image_with_uuid_async, image_url, uuid)
+            "image", partial(self._image_with_uuid_async, image_url, uuid),
+            source=image_url,
         )
         self._add_placeholder("image", placeholder)
 
@@ -1270,7 +1271,8 @@ class AsyncMultiModalContentParser(BaseMultiModalContentParser):
 
     def parse_audio(self, audio_url: str | None, uuid: str | None = None) -> None:
         placeholder = self._tracker.add(
-            "audio", partial(self._audio_with_uuid_async, audio_url, uuid)
+            "audio", partial(self._audio_with_uuid_async, audio_url, uuid),
+            source=audio_url,
         )
         self._add_placeholder("audio", placeholder)
 
@@ -1303,7 +1305,8 @@ class AsyncMultiModalContentParser(BaseMultiModalContentParser):
 
     def parse_video(self, video_url: str | None, uuid: str | None = None) -> None:
         placeholder = self._tracker.add(
-            "video", partial(self._video_with_uuid_async, video_url, uuid)
+            "video", partial(self._video_with_uuid_async, video_url, uuid),
+            source=video_url,
         )
         self._add_placeholder("video", placeholder)
 
@@ -1314,7 +1317,8 @@ class AsyncMultiModalContentParser(BaseMultiModalContentParser):
             and self._mm_processor_kwargs.get("use_audio_in_video", False)
         ):
             audio_placeholder = self._tracker.add(
-                "audio", partial(self._audio_with_uuid_async, video_url, uuid)
+                "audio", partial(self._audio_with_uuid_async, video_url, uuid),
+                source=video_url,
             )
             self._add_placeholder("audio", audio_placeholder)
 
