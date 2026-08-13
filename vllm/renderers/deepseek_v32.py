@@ -37,7 +37,7 @@ class DeepseekV32Renderer(BaseRenderer[DeepseekV32Tokenizer]):
         messages: list[ChatCompletionMessageParam],
         params: ChatParams,
     ) -> tuple[list[ConversationMessage], DictPrompt]:
-        conversation, mm_data, mm_uuids = parse_chat_messages(
+        conversation, mm_data, mm_uuids, mm_sources = parse_chat_messages(
             messages,
             self.model_config,
             content_format="string",
@@ -56,6 +56,8 @@ class DeepseekV32Renderer(BaseRenderer[DeepseekV32Tokenizer]):
             prompt["multi_modal_data"] = mm_data
         if mm_uuids is not None:
             prompt["multi_modal_uuids"] = mm_uuids
+        if mm_sources is not None:
+            prompt["multi_modal_sources"] = mm_sources
 
         return conversation, prompt
 
@@ -64,7 +66,7 @@ class DeepseekV32Renderer(BaseRenderer[DeepseekV32Tokenizer]):
         messages: list[ChatCompletionMessageParam],
         params: ChatParams,
     ) -> tuple[list[ConversationMessage], DictPrompt]:
-        conversation, mm_data, mm_uuids = await parse_chat_messages_async(
+        conversation, mm_data, mm_uuids, mm_sources = await parse_chat_messages_async(
             messages,
             self.model_config,
             content_format="string",
@@ -83,5 +85,7 @@ class DeepseekV32Renderer(BaseRenderer[DeepseekV32Tokenizer]):
             prompt["multi_modal_data"] = mm_data
         if mm_uuids is not None:
             prompt["multi_modal_uuids"] = mm_uuids
+        if mm_sources is not None:
+            prompt["multi_modal_sources"] = mm_sources
 
         return conversation, prompt

@@ -551,6 +551,7 @@ class BaseMultiModalItemTracker(ABC, Generic[_T]):
         self._items_by_modality = defaultdict[str, list[_T]](list)
         # Track original modality for each vision_chunk item (image or video)
         self._modality_order = defaultdict[str, list[str]](list)
+        self._sources_by_modality = defaultdict[str, list[str | None]](list)
 
     @cached_property
     def use_unified_vision_chunk_modality(self) -> bool:
@@ -596,7 +597,7 @@ class BaseMultiModalItemTracker(ABC, Generic[_T]):
     def video_processor_name(self) -> str | None:
         return get_video_processor_cls_name(self.model_config)
 
-    def add(self, modality: ModalityStr, item: _T) -> str | None:
+    def add(self, modality: ModalityStr, item: _T, source: str | None = None) -> str | None:
         """
         Add a multi-modal item to the current prompt and returns the
         placeholder string to use, if any.
@@ -621,8 +622,10 @@ class BaseMultiModalItemTracker(ABC, Generic[_T]):
         if use_vision_chunk:
             self._items_by_modality[input_modality].append(item)  # type: ignore
             self._modality_order["vision_chunk"].append(original_modality)
+            self._sources_by_modality[input_modality].append(source)
         else:
             self._items_by_modality[original_modality].append(item)
+            self._sources_by_modality[original_modality].append(source)
 
         return self.model_cls.get_placeholder_str(modality, num_items)
 
@@ -736,7 +739,8 @@ def _resolve_items(
     items_by_modality: dict[str, list[tuple[object, str | None]]],
     mm_processor: BaseMultiModalProcessor | None,
     modality_order: dict[str, list[str]],
-) -> tuple[MultiModalDataDict, MultiModalUUIDDict]:
+    sources_by_modality: dict[str, list[str | None]],
+) -> tuple[MultiModalDataDict, MultiModalUUIDDict, dict[str, list[str | None]]]:
     """
     Materialize the tracker's per-modality items into `mm_data` / `mm_uuids`.
 
@@ -804,16 +808,20 @@ def _resolve_items(
         mm_data["prompt_embeds"] = [
             data for data, _uuid in items_by_modality["prompt_embeds"]
         ]
-
-    return mm_data, mm_uuids
+    mm_sources = {m: list(srcs) for m, srcs in sources_by_modality.items()}
+    return mm_data, mm_uuids, mm_sources
 
 
 class MultiModalItemTracker(BaseMultiModalItemTracker[tuple[object, str | None]]):
     def resolve_items(
         self,
-    ) -> tuple[MultiModalDataDict | None, MultiModalUUIDDict | None]:
+    ) -> tuple[
+        MultiModalDataDict | None,
+        MultiModalUUIDDict | None,
+        dict[str, list[str | None]] | None,
+    ]:
         if not self._items_by_modality:
-            return None, None
+            return None, None, None
 
         # Text-only models (`is_multimodal_model=False`) with inputs of
         # modality `prompt_embeds` have no MM processor since `prompt_embeds` are
@@ -825,6 +833,7 @@ class MultiModalItemTracker(BaseMultiModalItemTracker[tuple[object, str | None]]
             dict(self._items_by_modality),
             mm_processor,
             self._modality_order,
+            dict(self._sources_by_modality),
         )
 
     def create_parser(
@@ -836,9 +845,13 @@ class MultiModalItemTracker(BaseMultiModalItemTracker[tuple[object, str | None]]
 class AsyncMultiModalItemTracker(BaseMultiModalItemTracker[_AsyncMultiModalItem]):
     async def resolve_items(
         self,
-    ) -> tuple[MultiModalDataDict | None, MultiModalUUIDDict | None]:
+    ) -> tuple[
+        MultiModalDataDict | None,
+        MultiModalUUIDDict | None,
+        dict[str, list[str | None]] | None,
+    ]:
         if not self._items_by_modality:
-            return None, None
+            return None, None, None
 
         resolved_items_by_modality: dict[str, list[Any]] = {}
         for modality, items in self._items_by_modality.items():
@@ -861,6 +874,7 @@ class AsyncMultiModalItemTracker(BaseMultiModalItemTracker[_AsyncMultiModalItem]
             resolved_items_by_modality,
             mm_processor,
             self._modality_order,
+            dict(self._sources_by_modality),
         )
 
     def create_parser(
@@ -988,7 +1002,7 @@ class MultiModalContentParser(BaseMultiModalContentParser):
     def parse_image(self, image_url: str | None, uuid: str | None = None) -> None:
         image = self._connector.fetch_image(image_url) if image_url else None
 
-        placeholder = self._tracker.add("image", (image, uuid))
+        placeholder = self._tracker.add("image", (image, uuid), source=image_url)
         self._add_placeholder("image", placeholder)
 
     def parse_image_embeds(
@@ -1961,6 +1975,7 @@ def parse_chat_messages(
     list[ConversationMessage],
     MultiModalDataDict | None,
     MultiModalUUIDDict | None,
+    dict[str, list[str | None]] | None,
 ]:
     conversation: list[ConversationMessage] = []
     mm_tracker = MultiModalItemTracker(
@@ -1985,9 +2000,9 @@ def parse_chat_messages(
 
     _postprocess_messages(conversation)
 
-    mm_data, mm_uuids = mm_tracker.resolve_items()
+    mm_data, mm_uuids, mm_sources = mm_tracker.resolve_items()
 
-    return conversation, mm_data, mm_uuids
+    return conversation, mm_data, mm_uuids, mm_sources
 
 
 async def parse_chat_messages_async(
@@ -2000,6 +2015,7 @@ async def parse_chat_messages_async(
     list[ConversationMessage],
     MultiModalDataDict | None,
     MultiModalUUIDDict | None,
+    dict[str, list[str | None]] | None,
 ]:
     conversation: list[ConversationMessage] = []
     mm_tracker = AsyncMultiModalItemTracker(
@@ -2024,9 +2040,9 @@ async def parse_chat_messages_async(
 
     _postprocess_messages(conversation)
 
-    mm_data, mm_uuids = await mm_tracker.resolve_items()
+    mm_data, mm_uuids, mm_sources = await mm_tracker.resolve_items()
 
-    return conversation, mm_data, mm_uuids
+    return conversation, mm_data, mm_uuids, mm_sources
 
 
 _KIMI_MODEL_TYPES = ("kimi_k2", "kimi_k25", "kimi_k3")

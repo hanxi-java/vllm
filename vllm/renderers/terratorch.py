@@ -25,7 +25,7 @@ class TerratorchRenderer(BaseRenderer):
     ) -> tuple[list[ConversationMessage], DictPrompt]:
         model_config = self.model_config
 
-        conversation, mm_data, mm_uuids = parse_chat_messages(
+        conversation, mm_data, mm_uuids, mm_sources = parse_chat_messages(
             messages,
             model_config,
             content_format="string",
@@ -38,6 +38,8 @@ class TerratorchRenderer(BaseRenderer):
             prompt["multi_modal_data"] = mm_data
         if mm_uuids is not None:
             prompt["multi_modal_uuids"] = mm_uuids
+        if mm_sources is not None:
+            prompt["multi_modal_sources"] = mm_sources
 
         return conversation, prompt
 
@@ -48,7 +50,7 @@ class TerratorchRenderer(BaseRenderer):
     ) -> tuple[list[ConversationMessage], DictPrompt]:
         model_config = self.model_config
 
-        conversation, mm_data, mm_uuids = await parse_chat_messages_async(
+        conversation, mm_data, mm_uuids, mm_sources = await parse_chat_messages_async(
             messages,
             model_config,
             content_format="string",
@@ -61,5 +63,7 @@ class TerratorchRenderer(BaseRenderer):
             prompt["multi_modal_data"] = mm_data
         if mm_uuids is not None:
             prompt["multi_modal_uuids"] = mm_uuids
+        if mm_sources is not None:
+            prompt["multi_modal_sources"] = mm_sources
 
         return conversation, prompt

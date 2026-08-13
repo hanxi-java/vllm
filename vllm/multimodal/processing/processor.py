@@ -1863,11 +1863,19 @@ class BaseMultiModalProcessor(ABC, Generic[_I]):
             for modality, placeholders in mm_placeholders.items()
         }
 
+        mm_sources = None
+        if inputs.mm_source_items is not None:
+            mm_sources = {
+                modality: list(srcs)
+                for modality, srcs in inputs.mm_source_items.items()
+            }
+
         return mm_input(
             prompt_token_ids=prompt_ids,
             mm_kwargs=mm_info.kwargs,
             mm_hashes=mm_info.hashes,
             mm_placeholders=mm_placeholder_ranges,
+            mm_sources=mm_sources,
         )
 
 
@@ -1939,6 +1947,7 @@ class EncDecMultiModalProcessor(BaseMultiModalProcessor[_I]):
             inputs.mm_uuid_items,
             hf_processor_mm_kwargs=inputs.hf_processor_mm_kwargs,
             tokenization_kwargs=inputs.tokenization_kwargs,
+            mm_source_items=inputs.mm_source_items,
         )
 
         encoder_inputs = super().apply(encoder_processor_inputs, timing_ctx)

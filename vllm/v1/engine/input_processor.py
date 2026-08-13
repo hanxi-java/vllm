@@ -365,6 +365,8 @@ class InputProcessor:
             # in the input sequence.
             sorted_mm_idxs = argsort_mm_positions(decoder_mm_positions)
 
+            decoder_mm_sources = decoder_inputs.get("mm_sources")
+
             mm_features = []
             for modality, idx in sorted_mm_idxs:
                 base_mm_hash = decoder_mm_hashes[modality][idx]
@@ -378,6 +380,8 @@ class InputProcessor:
                         ),
                         mm_position=decoder_mm_positions[modality][idx],
                         mm_hash=base_mm_hash,
+                        source=decoder_mm_sources[modality][idx]
+                        if decoder_mm_sources is not None else None,
                     )
                 )
 

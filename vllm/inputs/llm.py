@@ -60,6 +60,13 @@ The UUID will be used to identify the item for all caching purposes
 (input processing caching, embedding caching, prefix caching, etc).
 """
 
+MultiModalSourcesDict: TypeAlias = Mapping[str, Sequence[str | None]]
+"""
+A dictionary containing the original source URL/path for each multimodal
+item, mapped by modality. Used to surface media provenance (e.g. file paths)
+in the engine core alongside each ``MultiModalFeatureSpec``.
+"""
+
 
 class _PromptOptions(TypedDict):
     """
@@ -88,6 +95,13 @@ class _PromptOptions(TypedDict):
     For `None` entries, the hasher will compute IDs automatically; non-None
     entries override the default hashes for caching, and MUST be unique per
     multimodal item.
+    """
+
+    multi_modal_sources: NotRequired[MultiModalSourcesDict]
+    """
+    Optional original source URL/path for multimodal items, mapped by
+    modality. Lists must match the number of items per modality and may
+    contain `None`.
     """
 
     cache_salt: NotRequired[str]

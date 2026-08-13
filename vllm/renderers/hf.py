@@ -951,7 +951,7 @@ class HfRenderer(BaseRenderer[HfTokenizer]):
                 _ensure_prompt_embeds_placeholder_token(tokenizer)
             )
 
-        conversation, mm_data, mm_uuids = parse_chat_messages(
+        conversation, mm_data, mm_uuids, mm_sources = parse_chat_messages(
             messages,
             model_config,
             content_format=resolve_chat_template_content_format(
@@ -1054,6 +1054,8 @@ class HfRenderer(BaseRenderer[HfTokenizer]):
             prompt["multi_modal_data"] = mm_data
         if mm_uuids is not None:
             prompt["multi_modal_uuids"] = mm_uuids
+        if mm_sources is not None:
+            prompt["multi_modal_sources"] = mm_sources
 
         return conversation, prompt
 
@@ -1071,7 +1073,7 @@ class HfRenderer(BaseRenderer[HfTokenizer]):
                 _ensure_prompt_embeds_placeholder_token(tokenizer)
             )
 
-        conversation, mm_data, mm_uuids = await parse_chat_messages_async(
+        conversation, mm_data, mm_uuids, mm_sources = await parse_chat_messages_async(
             messages,
             model_config,
             content_format=resolve_chat_template_content_format(
@@ -1174,6 +1176,8 @@ class HfRenderer(BaseRenderer[HfTokenizer]):
             prompt["multi_modal_data"] = mm_data
         if mm_uuids is not None:
             prompt["multi_modal_uuids"] = mm_uuids
+        if mm_sources is not None:
+            prompt["multi_modal_sources"] = mm_sources
 
         return conversation, prompt
 

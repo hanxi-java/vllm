@@ -733,6 +733,7 @@ class BaseRenderer(ABC, Generic[_T]):
         mm_uuids: MultiModalUUIDDict | None,
         mm_processor_kwargs: Mapping[str, object] | None,
         tokenization_kwargs: dict[str, Any] | None,
+        mm_sources: Mapping[str, Sequence[str | None]] | None = None,
         *,
         skip_mm_cache: bool = False,
     ) -> "MultiModalInput":
@@ -756,6 +757,7 @@ class BaseRenderer(ABC, Generic[_T]):
             mm_uuid_items,
             hf_processor_mm_kwargs=mm_processor_kwargs or {},
             tokenization_kwargs=tokenization_kwargs or {},
+            mm_source_items=mm_sources,
         )
         mm_timing_ctx = self._mm_timing_registry.get(mm_req_id)
 
@@ -785,6 +787,7 @@ class BaseRenderer(ABC, Generic[_T]):
                 mm_processor_kwargs=prompt.get("mm_processor_kwargs"),
                 tokenization_kwargs=None,  # Tokenization already done in Step 2
                 mm_uuids=prompt.get("multi_modal_uuids"),
+                mm_sources=prompt.get("multi_modal_sources"),
                 skip_mm_cache=skip_mm_cache,
             )
         else:
@@ -848,6 +851,7 @@ class BaseRenderer(ABC, Generic[_T]):
                 mm_processor_kwargs=prompt.get("mm_processor_kwargs"),
                 tokenization_kwargs=None,
                 mm_uuids=prompt.get("multi_modal_uuids"),
+                mm_sources=prompt.get("multi_modal_sources"),
                 skip_mm_cache=skip_mm_cache,
             )
         else:

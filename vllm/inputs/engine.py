@@ -127,6 +127,7 @@ MultiModalHashes: TypeAlias = Mapping[str, list[str]]
 A dictionary containing per-item hashes for each modality.
 """
 
+MultiModalSources: TypeAlias = Mapping[str, Sequence[str | None]]
 
 MultiModalPlaceholders: TypeAlias = Mapping[str, Sequence["PlaceholderRange"]]
 """
@@ -157,6 +158,8 @@ class MultiModalInput(_InputOptions):
     For each modality, information about the placeholder tokens in
     `prompt_token_ids`.
     """
+    mm_sources: NotRequired[MultiModalSources]  # ← 新增
+    """For each modality, the original source URL/path of each item."""
 
     assistant_tokens_mask: NotRequired[list[int] | None]
     """Per-token 0/1 mask marking assistant-generated tokens.
@@ -172,6 +175,7 @@ def mm_input(
     *,
     prompt: str | None = None,
     cache_salt: str | None = None,
+    mm_sources = None
 ) -> MultiModalInput:
     inputs = MultiModalInput(
         type="multimodal",
@@ -185,7 +189,8 @@ def mm_input(
         inputs["prompt"] = prompt
     if cache_salt is not None:
         inputs["cache_salt"] = cache_salt
-
+    if mm_sources is not None:
+        inputs["mm_sources"] = mm_sources
     return inputs
 
 

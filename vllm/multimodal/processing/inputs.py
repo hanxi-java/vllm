@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from vllm.config.multimodal import MMHasherAlgorithm
@@ -20,6 +20,7 @@ class ProcessorInputs:
     prompt: str | list[int]
     mm_data_items: MultiModalDataItems
     mm_uuid_items: MultiModalUUIDItems | None = None
+    mm_source_items: Mapping[str, Sequence[str | None]] | None = None
     hf_processor_mm_kwargs: Mapping[str, object] = field(default_factory=dict)
     tokenization_kwargs: Mapping[str, object] = field(default_factory=dict)
 
