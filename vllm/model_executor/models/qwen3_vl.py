@@ -33,6 +33,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from blake3 import blake3
 from transformers import BatchFeature, ProcessorMixin
 from transformers.models.qwen2_vl import Qwen2VLImageProcessor
 from transformers.models.qwen2_vl.image_processing_qwen2_vl import (
@@ -160,6 +161,13 @@ from .vision import (
 )
 
 logger = init_logger(__name__)
+
+
+def _blake3_tensor_hash(t: torch.Tensor) -> str:
+    """Return a blake3 hex digest of a tensor's bytes (CPU, fp32)."""
+    t = t.detach().float().cpu().contiguous()
+    return blake3(t.numpy().tobytes()).hexdigest()
+
 
 # We use 2048 dummy video frames that would generate vision embeddings
 # of the maximum size.
@@ -664,6 +672,23 @@ class Qwen3_VisionTransformer(nn.Module):
             ]
         )
 
+        # Deepstack checkpoint cache (demo, no eviction). A checkpoint is stored
+        # at every deepstack layer so the cache reuse boundary is aligned with
+        # the deepstack levels themselves.
+        #
+        # key = "qwen3vl_{layer}_deepstacks_{ds...}_{blake3}"; value holds the
+        # final embedding, the deepstack layer indexes and the deepstack features.
+        self.deepstack_cache: dict[str, dict] = {}
+        # mm_hash -> the checkpoint key this image resolved to (hit or first miss).
+        self.mm_hash_to_key: dict[str, str] = {}
+        # The image currently being encoded (single-image demo assumption).
+        self.current_mm_hash: str | None = None
+
+    def _deepstack_checkpoint_key(self, layer: int, feature: torch.Tensor) -> str:
+        """Build the cache key for a deepstack checkpoint at ``layer``."""
+        ds = "_".join(str(i) for i in self.deepstack_visual_indexes)
+        return f"qwen3vl_{layer}_deepstacks_{ds}_{_blake3_tensor_hash(feature)}"
+
     @property
     def dtype(self) -> torch.dtype:
         return self.patch_embed.proj.weight.dtype
@@ -862,6 +887,12 @@ class Qwen3_VisionTransformer(nn.Module):
         hidden_states = hidden_states.unsqueeze(1)
 
         deepstack_feature_lists = []
+        # layer -> key for deepstack layers that missed (checked before the hit).
+        checkpoint_keys: dict[int, str] = {}
+        hit_key = None
+        hit_value = None
+        hit_deepstack_idx = None
+
         for layer_num, blk in enumerate(self.blocks):
             hidden_states = blk(
                 hidden_states,
@@ -873,14 +904,87 @@ class Qwen3_VisionTransformer(nn.Module):
             )
             if layer_num in self.deepstack_visual_indexes:
                 deepstack_merger_idx = self.deepstack_visual_indexes.index(layer_num)
+                key = self._deepstack_checkpoint_key(layer_num, hidden_states)
+                cached = self.deepstack_cache.get(key)
+                if cached is not None:
+                    # Hit: reuse this deepstack feature and everything after it.
+                    hit_key = key
+                    hit_value = cached
+                    hit_deepstack_idx = deepstack_merger_idx
+                    logger.info(
+                        "[ViT deepstack] HIT layer=%d idx=%d key=%s",
+                        layer_num,
+                        deepstack_merger_idx,
+                        key,
+                    )
+                    break
                 deepstack_feature = self.deepstack_merger_list[deepstack_merger_idx](
                     hidden_states
                 )
                 deepstack_feature_lists.append(deepstack_feature)
-        hidden_states = self.merger(hidden_states)
-        hidden_states = torch.cat(
-            [hidden_states] + deepstack_feature_lists, dim=1
-        )  # [seq_len, hidden_size * (1 + depth_of_deepstack)]
+                checkpoint_keys[layer_num] = key
+                logger.info(
+                    "[ViT deepstack] MISS layer=%d idx=%d key=%s",
+                    layer_num,
+                    deepstack_merger_idx,
+                    key,
+                )
+
+        if hit_value is None:
+            # New request: no checkpoint hit, use the freshly computed result.
+            embedding = self.merger(hidden_states)
+            value = {
+                "embedding": embedding.detach().cpu(),
+                "deepstack_index_list": list(self.deepstack_visual_indexes),
+                "deepstack": [f.detach().cpu() for f in deepstack_feature_lists],
+            }
+            for layer, key in checkpoint_keys.items():
+                self.deepstack_cache[key] = value
+                logger.info(
+                    "[ViT deepstack] STORE layer=%d key=%s emb=%s ds=%d",
+                    layer,
+                    key,
+                    tuple(embedding.shape),
+                    len(deepstack_feature_lists),
+                )
+            if self.current_mm_hash is not None and checkpoint_keys:
+                self.mm_hash_to_key[self.current_mm_hash] = checkpoint_keys[
+                    min(checkpoint_keys)
+                ]
+            hidden_states = torch.cat(
+                [embedding] + deepstack_feature_lists, dim=1
+            )
+        else:
+            # Hit: deepstack for idx < hit_deepstack_idx was just recomputed;
+            # idx >= hit_deepstack_idx (and the final embedding) come from cache.
+            cached_deepstack = hit_value["deepstack"]
+            mixed_deepstack_cpu = [
+                f.detach().cpu() for f in deepstack_feature_lists
+            ] + list(cached_deepstack[hit_deepstack_idx:])
+            updated_value = {
+                "embedding": hit_value["embedding"],
+                "deepstack_index_list": hit_value["deepstack_index_list"],
+                "deepstack": mixed_deepstack_cpu,
+            }
+            for layer, key in checkpoint_keys.items():
+                self.deepstack_cache[key] = updated_value
+                logger.info(
+                    "[ViT deepstack] UPDATE-STORE layer=%d key=%s", layer, key
+                )
+            if self.current_mm_hash is not None:
+                self.mm_hash_to_key[self.current_mm_hash] = (
+                    checkpoint_keys[min(checkpoint_keys)]
+                    if checkpoint_keys
+                    else hit_key
+                )
+
+            embedding = hit_value["embedding"].to(self.device, self.dtype)
+            mixed_deepstack = deepstack_feature_lists + [
+                t.to(self.device, self.dtype)
+                for t in cached_deepstack[hit_deepstack_idx:]
+            ]
+            hidden_states = torch.cat([embedding] + mixed_deepstack, dim=1)
+
         return hidden_states
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
@@ -1675,9 +1779,8 @@ class Qwen3LLMModel(Qwen3Model):
             if deepstack_input_embeds is not None and layer_idx in range(
                 0, len(deepstack_input_embeds)
             ):
-                hidden_states = (
-                    hidden_states
-                    + deepstack_input_embeds[f"deepstack_input_embeds_{layer_idx}"]
+                hidden_states = hidden_states + self._get_deepstack_add(
+                    layer_idx, deepstack_input_embeds, hidden_states
                 )
             self._maybe_add_hidden_state(
                 aux_hidden_states, layer_idx + 1, hidden_states, residual
@@ -1692,6 +1795,44 @@ class Qwen3LLMModel(Qwen3Model):
         if len(aux_hidden_states) > 0:
             return hidden_states, aux_hidden_states
         return hidden_states
+
+    def _get_deepstack_add(
+        self,
+        layer_idx: int,
+        deepstack_input_embeds: IntermediateTensors,
+        hidden_states: torch.Tensor,
+    ) -> torch.Tensor:
+        """Return the deepstack residual added to LLM layer ``layer_idx``.
+
+        Demo: consult the vision tower's deepstack cache to log the
+        correspondence between LLM layer ``layer_idx`` and the ViT layer that
+        produced this deepstack feature. Falls back to the usual buffer when no
+        cache entry is available.
+        """
+        cache_value = self._get_deepstack_cache_value()
+        if cache_value is not None and layer_idx < len(cache_value["deepstack"]):
+            add = cache_value["deepstack"][layer_idx].to(
+                hidden_states.device, hidden_states.dtype
+            )
+            logger.info(
+                "[LLM deepstack] HIT layer_idx=%d src_vit_layer=%s",
+                layer_idx,
+                cache_value["deepstack_index_list"][layer_idx],
+            )
+        else:
+            add = deepstack_input_embeds[f"deepstack_input_embeds_{layer_idx}"]
+            logger.info("[LLM deepstack] MISS layer_idx=%d", layer_idx)
+        return add
+
+    def _get_deepstack_cache_value(self) -> dict | None:
+        visual_tower = getattr(self, "visual_tower", None)
+        if visual_tower is None:
+            return None
+        mm_hash = getattr(visual_tower, "current_mm_hash", None)
+        key = getattr(visual_tower, "mm_hash_to_key", {}).get(mm_hash)
+        if key is None:
+            return None
+        return getattr(visual_tower, "deepstack_cache", {}).get(key)
 
 
 class Qwen3LLMForCausalLM(Qwen3ForCausalLM):
@@ -1837,6 +1978,11 @@ class Qwen3VLForConditionalGeneration(
                 vllm_config=vllm_config.with_hf_config(config.text_config),
                 prefix=maybe_prefix(prefix, "language_model"),
             )
+
+        if self.use_deepstack:
+            # Demo: let the LLM body reach the vision tower's deepstack cache so
+            # Qwen3LLMModel can log the per-layer hit/miss correspondence.
+            self.language_model.model.visual_tower = self.visual
 
         if not get_pp_group().is_first_rank and hasattr(
             config.vision_config, "deepstack_visual_indexes"
@@ -2251,6 +2397,11 @@ class Qwen3VLForConditionalGeneration(
                     self.visual, pixel_values, grid_thw.tolist(), rope_type="rope_3d"
                 )
             else:
+                # Demo: the scheduler's mm_hash is not plumbed into the tower, so
+                # derive a per-image identity from the pixel values instead.
+                # (Single-image demo assumption; a multi-image batch would
+                # clobber this single slot.)
+                self.visual.current_mm_hash = _blake3_tensor_hash(pixel_values)
                 image_embeds = self.visual(pixel_values, grid_thw=grid_thw)
 
         # Split concatenated embeddings for each image item.
